@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Torn Market Arbitrage Assistant (TMAA)
 // @namespace    https://github.com/ShavedW00kie/
-// @version      1.0.2
+// @version      1.0.3
 // @description  Find item-market price gaps and fee-adjusted resale opportunities, plan quantities within a budget, and scan a watchlist.
 // @author       ShavedW00kie (Torn: ThaWookie [2954173] )
 // @match        https://www.torn.com/page.php*
@@ -60,20 +60,335 @@
 (function (GM_info) {
     "use strict";
     if (window.top !== window.self || document.documentElement.hasAttribute("data-tmaa-active")) return;
-    document.documentElement.setAttribute("data-tmaa-active", "1.0.2");
+    document.documentElement.setAttribute("data-tmaa-active", "1.0.3");
     if (!GM_info.script?.name)
         GM_info = {
             scriptHandler: GM_info.scriptHandler,
             script: { name: "Torn Market Arbitrage Assistant (TMAA)" }
         };
     const MyDebug = initializeModularDebugger(GM_info.script.name);
+/* W00kie Command Deck 1.0.0 | Client 1.0.0 | Debugger 1.0.5 | Donation UI 1.4 (inline tip) | API Master Codex 1.0.1 | Usage Guide 1.0.1 | OpenAPI 6.24.1 */
+/* Local lifecycle for the host. Only public capabilities cross the DOM. */
+let wd=null, wdShared=false, wdSlot=null, wdTip=null;
+function wdLocal(target) {
+    if (target) wdSlot = target;
+    if (wdShared || !wdSlot) {wdTip?.remove();return;}
+    if (!wdTip) wdTip = deckSupport('tmaa');
+    if (wdTip.parentNode!==wdSlot) wdSlot.append(wdTip);
+    return wdTip;
+}
+function wdJoin(render, info, change) {
+    if(wd){wd.refresh();return;}
+    wd=createDeckClient('tmaa', MyDebug, render, joined=>{
+        wdShared=joined;wdLocal();change?.(joined);
+    },info);
+}
+function wdRemove(){
+    wd?.destroy();wd=null;wdShared=false;wdTip?.remove();wdSlot=null;
+}
+function wdReport(ok) {
+    if(!wd?.mounted)return;
+    const msg=document.querySelector('#wdc-host .wdc-status');
+    if(msg){msg.textContent=ok?'Settings saved':'Could not save. Check storage.';msg.classList.toggle('wdc-warn',!ok);}
+}
+function wdActive(){
+    return !document.hidden && (typeof document.hasFocus!=='function'||document.hasFocus());
+}
+
+/* W00kie Command Deck client 1.0.0 | BSD-3-Clause | ShavedW00kie
+ * An owner offers its existing settings element on the current route.
+ * Events have no payload. No settings, authentication or network operations via events. */
+function createDeckClient(id, debug, provide, after, describe) {
+    "use strict";
+    if(!/^[a-z][a-z0-9-]{0,23}$/.test(id))throw TypeError('Invalid Deck client ID');
+    const doc = document, marker = doc.createElement("span");
+    const findHub = () => doc.getElementById("wdc-host");
+    marker.hidden = true;
+    marker.dataset.wdcClient = id;
+    marker.dataset.wdcProtocol = "1";
+    let node, origin, restore, host, claimed = false, ownDebug, opened = false, busy = false;
+    const send = name => marker.dispatchEvent(new Event("wdc:" + name, {bubbles:true}));
+    function release() {
+        if (!node) return;
+        const old = node;
+        node = null;
+        try {
+            delete old.dataset.wdcPanel;
+            if (origin?.parentNode?.isConnected) origin.replaceWith(old);
+            else if (!old.isConnected || old.closest("#wdc-host")) doc.body.append(old);
+            origin?.remove();
+            restore?.();
+        } finally {
+            origin = restore = null;
+            ownDebug?.remove();
+            ownDebug = null;
+            delete marker.dataset.wdcMounted;
+            opened = false;
+        }
+    }
+    function attach() {
+        if (busy) return;
+        const hub = findHub();
+        const slot = hub?.querySelector('[data-wdc-slot="' + id + '"]');
+        const valid = hub?.dataset.wdcHub === "1" && hub.parentNode === doc.body && marker.isConnected &&
+            marker.dataset.wdcProtocol==='1' && !!hub.querySelector('[data-wdc-owner-tools]');
+        if (!valid || !slot || node && !slot.contains(node)) release();
+        if (claimed !== valid || host !== hub) {
+            host = hub; claimed = !!valid;
+            marker.toggleAttribute('data-wdc-joined', claimed);
+            after?.(claimed);
+        }
+        if (!valid || !slot || node) return;
+        busy = true;
+        try {
+            const item = provide();
+            if (!item || !item.panel || item.panel.ownerDocument !== doc || item.panel.contains(hub)) return;
+            node = item.panel;
+            restore = item.restore;
+            if (node.parentNode) {
+                origin = doc.createComment('Settings return point');
+                node.before(origin);
+            }
+            node.dataset.wdcPanel = id;
+            slot.append(node);
+            item.show?.();
+            const bar = hub.querySelector('[data-wdc-owner-tools]');
+            if (bar) {
+                ownDebug = deckDebugControls(debug);
+                bar.append(ownDebug);
+            }
+            marker.dataset.wdcMounted = '1';
+            opened = true;
+        } catch (_) {
+            release();
+            debug.log({event:'Settings mount failed'},'WARN');
+        } finally { busy = false; }
+    }
+    function publish() {
+        if (!doc.body) return;
+        if (!marker.isConnected) doc.body.append(marker);
+        if (describe) {
+            let state;
+            try { state = describe(); } catch (_) {}
+            if (['session','configured','missing','partial','ready','paused','external'].includes(state) && marker.dataset.wdcAccess !== state)
+                marker.dataset.wdcAccess = state;
+        }
+        attach();
+        send("ready");
+    }
+    function select() {
+        if (busy || !findHub() || !marker.isConnected) return false;
+        send('select');
+        return !!node && opened && node.isConnected;
+    }
+    function close() { if (!node || busy) return false; send('close'); return !node; }
+    const observer = new MutationObserver(records=>{
+        if (!marker.isConnected || host !== findHub() || (node && !node.isConnected)) publish();
+    });
+    function start(){
+        if (!doc.body) return;
+        if (doc.querySelector('[data-wdc-client="'+id+'"]')) return;
+        marker.addEventListener('wdc:layout', attach);
+        marker.addEventListener('wdc:query', publish);
+        observer.observe(doc.body,{childList:true});
+        publish();
+    }
+    function destroy(){
+        doc.removeEventListener('DOMContentLoaded',start);
+        observer.disconnect();
+        release();
+        marker.removeEventListener('wdc:layout',attach);
+        marker.removeEventListener('wdc:query',publish);
+        marker.remove();
+        doc.dispatchEvent(new Event('wdc:removed'));
+    }
+    if(doc.body) start(); else doc.addEventListener('DOMContentLoaded',start,{once:true});
+    return {select,close,refresh:publish,destroy,get active(){return claimed},get mounted(){return !!node}};
+}
+function deckDebugControls(debug) {
+    const group=document.createElement('span');
+    group.className='wdc-diag';
+    function action(label,call){
+        const b=document.createElement('button');
+        b.type='button';
+        b.textContent=label;
+        b.addEventListener('click',function(event){
+            if(event.isTrusted) call.call(this);
+        });
+        group.append(b);
+        return b;
+    }
+    action('View logs',()=>debug.toggleView());
+    action('📋 Copy Logs to Clipboard',function(){ void debug.copy(this); });
+    return group;
+}
+function deckPanel(panel, extra) {
+    if(!panel) return null;
+    const before = [panel.hidden,panel.getAttribute("aria-hidden"),panel.classList.contains('open'),panel.open];
+    return {panel,show(){
+        panel.hidden=false;
+        panel.removeAttribute("aria-hidden");
+        if(panel.tagName==='DETAILS')panel.open=true;
+        panel.classList.add('open');
+        extra?.(true);
+    },restore(){
+        panel.hidden=before[0];
+        if(before[1]!==null)panel.setAttribute('aria-hidden',before[1]);
+        if(panel.tagName==='DETAILS')panel.open=before[3];
+        panel.classList.toggle('open',before[2]);
+        extra?.(false);
+    }};
+}
+
+// Donation UI Module 1.4, inline in-game option. Real-money control omitted pending permission.
+function deckSupport(owner) {
+    const tornUserId='2954173';
+const tipLink =
+    document.createElement("a");
+
+tipLink.href =
+    "https://www.torn.com/item.php";
+
+tipLink.target =
+    "_blank";
+
+tipLink.rel =
+    "noopener noreferrer";
+
+tipLink.className =
+    "tw-support-btn tw-torn-tip";
+
+tipLink.title =
+    `Opens Items - search "Xanax", ` +
+    `tap Send, enter ThaWookie ` +
+    `[${tornUserId}]`;
+
+tipLink.setAttribute(
+    "aria-label",
+    `Send a Xanax tip to ThaWookie ` +
+    `[${tornUserId}]`
+);
+
+tipLink.textContent =
+    "💊 Send a Xanax Tip";
+    tipLink.classList.add('wd-tip');
+    tipLink.dataset.wdSupport=owner;
+    tipLink.style.cssText='display:inline-flex;align-items:center;min-height:36px;color:#a4f1f2;background:#12303a;border:1px solid #366675;border-radius:7px;padding:5px 10px;font:600 13px system-ui;text-decoration:none';
+    return tipLink;
+}
+// Local entry. Never populate a DOM input with a stored credential.
+const wdSecrets = new WeakMap();
+function wdProtect(input,label='API key') {
+    if(!input || wdSecrets.has(input)) return;
+    input.value='';
+    const shell=document.createElement('span');
+    shell.style.cssText="display:inline-block;max-width:100%;min-width:120px;flex:1";
+    const root=shell.attachShadow({mode:'closed'});
+    const secret=document.createElement('input');
+    secret.type='password';secret.autocomplete='off';secret.spellcheck=false;
+    secret.placeholder=input.placeholder||label;
+    secret.setAttribute('aria-label',label);
+    if(input.maxLength>0)secret.maxLength=input.maxLength;
+    secret.style.cssText='box-sizing:border-box;display:block;width:100%;min-height:38px;padding:7px;border:1px solid #548496;border-radius:5px;background:#0d1923;color:white;font:16px system-ui';
+    for(const event of ['input','beforeinput','change','keydown','keyup','keypress','paste','copy','cut','compositionupdate','drop'])
+        secret.addEventListener(event,e=>e.stopPropagation());
+    input.hidden=true;input.style.setProperty('display','none','important');input.after(shell);
+    root.append(secret);wdSecrets.set(input,secret);
+    if(typeof wdTerms==="function")wdTerms(input,input.id==="tmm-history-key"?"history":"tmaa");
+}
+function wdField(input) {
+    const secret=wdSecrets.get(input);
+    if(!secret)throw new Error('Protected entry unavailable. Reopen settings.');
+    return secret;
+}
+function wdPrivateStore(){
+    return typeof PDA_storage==='undefined' && typeof PDA_httpGet!=='function' && !window.flutter_inappwebview &&
+        typeof GM_info!=='undefined' && /^(Tampermonkey|Violentmonkey|Greasemonkey)$/i.test(GM_info?.scriptHandler||'');
+}
+function wdTerms(input,id){
+    const data={
+        tmaa:['Preferences on this device until reset. Catalog cached for 24 h, quotes in memory.','Torn only.','Compare prices and plan trades.','Public or Custom market.itemmarket and/or torn.items.'],
+        inv:['Local catalog 24 h, item stats 6 h, inventory 1 h. Cache entries may remain until refresh or removal.','Torn only.','Compare items on the current page.','Minimal, or Custom user.equipment and user.inventory plus torn.items and torn.itemdetails.'],
+        clock:['Timer expiry on this device until cleared or replaced.','Torn only.','Track your personal cooldowns.','Minimal or Custom user.cooldowns.'],
+        marks:['500 cached reads on this device until evicted or cleared. Synced rows remain until removed in Sheets.','Torn and selected fields to your Google Sheet, accessible to its collaborators.','Update saved player records.','Public or Custom user.profile, user.job, company.profile and user.personalstats. History checks also need user.basic and torn.logtypes.'],
+        history:['Temporary preview. Confirmed data in Google Sheets until deleted.','Torn and normalized preview rows to your Sheets deployment.','Review your own history and avoid duplicates.','Full or Custom user.basic and user.log with the required log type.']
+    };
+    const spec=data[id];if(!spec)return;
+    const info=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent='Torn API data use and access';info.append(summary);info.style.cssText='display:block;margin:6px 0;max-width:100%;overflow:auto;font:13px/1.4 system-ui';
+    const table=document.createElement('table'),tr=table.insertRow(),td=table.insertRow();
+    const retention=id==='history'||!wdPrivateStore()?'Memory only for this page.':'Manager storage until changed or removed.';
+    for(const [title,value] of [['Data storage',spec[0]],['Data sharing',spec[1]],['Purpose of use',spec[2]],['Key storage and sharing',retention+' Only api.torn.com receives the Torn key.'],['Key access level',spec[3]]]){
+        const head=document.createElement('th'),cell=td.insertCell();head.textContent=title;tr.append(head);cell.textContent=value;
+        for(const n of [head,cell])n.style.cssText='white-space:normal;min-width:100px;padding:4px;border:1px solid #54717e;text-align:left;vertical-align:top';
+    }
+    const terms=document.createElement('a');terms.textContent='Torn API terms';terms.href='https://www.torn.com/api.html#tos';terms.rel='noopener noreferrer';terms.target='_blank';
+    info.append(table,terms);
+    if(id==='history'||id==='marks'){const a=terms.cloneNode();a.textContent='Google terms';a.href='https://policies.google.com/terms';info.append(' · ',a);}
+    const row=input.closest('label')||input.parentElement;
+    row.before(info);
+}
+
+// Shared timestamps only. A manager cannot measure other devices or unrelated clients.
+const wdLedger=[];
+async function wdReserve(){
+    if(!wdActive())throw new Error('Return to the active page to continue.');
+    function reserve(){
+        const now=Date.now(),key='wdc.quota.1';
+        let calls=[],shared=true;
+        try{calls=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(calls))calls=[];}catch{shared=false;}
+        calls=calls.filter(v=>Number.isFinite(v)&&v>now-60050&&v<=now);
+        while(wdLedger[0]<=now-60050)wdLedger.shift();
+        if(calls.length>=65||wdLedger.length>=(shared?38:12))throw new Error('Local API budget reached. Retry after one minute.');
+        calls.push(now);wdLedger.push(now);
+        try{localStorage.setItem(key,JSON.stringify(calls));}catch{if(wdLedger.length>12)throw new Error('Storage unavailable. Please wait one minute.');}
+    }
+    if(navigator.locks?.request)await navigator.locks.request('wdc:quota',reserve);else reserve();
+}
+async function wdReadTorn(path,key){
+    if(!['key/info','user/cooldowns'].includes(path)||!/^[A-Za-z0-9]{16}$/.test(key))throw new Error('Use a 16-character Torn key.');
+    await wdReserve();
+    const url='https://api.torn.com/v2/'+path;
+    const headers={Authorization:'ApiKey '+key,Accept:'application/json','X-Http-Status-Codes':'true'};
+    let data;
+    if(typeof PDA_httpGet==='function'){
+        const result=await PDA_httpGet(url,headers);
+        if(result.status!==200||result.redirected||(result.finalUrl&&result.finalUrl!==url))throw new Error('Torn request failed.');
+        data=JSON.parse(result.responseText);
+    }else if(typeof GM_xmlhttpRequest==='function'){
+        const res=await new Promise((resolve,reject)=>{
+            const fail=()=>reject(new Error('Torn connection failed.'));
+            GM_xmlhttpRequest({method:'GET',url,headers,anonymous:true,redirect:'error',timeout:15000,onload:resolve,onerror:fail,ontimeout:fail,onabort:fail});
+        });
+        if(res.status!==200||res.redirected||(res.finalUrl&&res.finalUrl!==url))throw new Error('Torn request failed.');
+        data=JSON.parse(res.responseText);
+    }else{
+        const res=await fetch(url,{headers,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(15000):undefined});
+        if(!res.ok||res.redirected||res.url!==url)throw new Error('Torn request failed.');
+        data=await res.json();
+    }
+    if(!data||data.error||!wdActive())throw new Error('Check your key, permission or rate limit.');
+    return data;
+}
+async function wdVerify(key,grants=[]){
+    const {info}=await wdReadTorn('key/info',key);
+    if(!Number.isSafeInteger(info?.user?.id)||info.user.id<1||!info.access?.type||!info.selections)throw new Error('Key access could not be verified.');
+    const current=document.body?.dataset?.currentUserId;
+    if(current&&/^[1-9]\d+$/.test(current)&&Number(current)!==info.user.id)throw Error('Account changed. Check the key owner.');
+    for(const pair of grants){
+        const [s,name]=pair.split('.');
+        if(!Array.isArray(info.selections[s])||!info.selections[s].includes(name))throw new Error('Missing access to '+pair);
+    }
+    return info;
+}
+
     // Integration record, 2026-12-12. No remote dependencies.
     // Torn API Master Codex 1.0.1 + Quick Usage Guide 1.0.1; OpenAPI 6.24.1.
     // Donation UI 1.4 (inline host); modular debugger 1.0.5 (unaltered bytes).
     // No trusted update manifest URL. Leave optional checker unconfigured.
     // Only enable voluntary real-money support after Torn webmaster approval.
     const ALLOW_COFFEE = false;
-    const VERSION = "1.0.2",
+    const VERSION = "1.0.3",
         PREFIX = "tmaa2_",
         MAX_MONEY = 100000000000;
     const DEFAULTS = Object.freeze({
@@ -382,7 +697,7 @@
             prefs: { ...state.prefs },
             targets: { ...state.targets },
             watch: [...state.watch]
-        });
+        }).then(()=>wdReport(!state.storageWarning));
     }
     // Serialize changes so a delayed save cannot win over Forget. Do not use the
     // ordinary settings queue or a browser fallback for credentials.
@@ -405,8 +720,8 @@
                 info.access.type,
                 info.access.sensitive_data,
                 info.access.legacy_permissions,
-                info.selections.torn.includes("items"),
-                info.selections.market.includes("itemmarket")
+                !!info.selections.torn?.includes("items"),
+                !!info.selections.market?.includes("itemmarket")
             ]);
             const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
             return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
@@ -786,7 +1101,7 @@
                         inView(signal);
                         if (epoch !== state.epoch || (path !== "/key/info" && key !== state.key))
                             throw abortError();
-                        await reserveSlot(signal);
+                        await reserveSlot(signal); await wdReserve();
                         inView(signal);
                         const start = Date.now();
                         let status = 0;
@@ -1578,13 +1893,17 @@
             })
         );
         $("#tmaa-tools button:nth-child(3)", d).setAttribute("aria-label", "Toggle debugger");
-        $("#tmaa-key-save", d).addEventListener("click", () => submitKey(true));
-        $("#tmaa-key-test", d).addEventListener("click", () => submitKey(false));
+        for(const name of ['click','change','keydown'])d.addEventListener(name,e=>{if(!e.isTrusted)e.stopImmediatePropagation();},true);
+        wdProtect($("#tmaa-api-key",d),'16-character Torn API key');
+        for(const b of Array.from($("#tmaa-tools",d).children).slice(-2))b.dataset.wdDiagnostics='';
+        $('#tmaa-settings > summary',d).addEventListener('click',e=>{if(!wd?.mounted&&wd?.select())e.preventDefault();});
+        $("#tmaa-key-save", d).addEventListener("click", event => event.isTrusted && submitKey(true));
+        $("#tmaa-key-test", d).addEventListener("click", event => event.isTrusted && submitKey(false));
         $("#tmaa-item", d).addEventListener("input", () => {
             state.editingItem = true;
         });
         $("#tmaa-watch-details", d).addEventListener("toggle", renderWatch);
-        $("#tmaa-key-forget", d).addEventListener("click", forgetKey);
+        $("#tmaa-key-forget", d).addEventListener("click", event=>event.isTrusted&&forgetKey());
         $("#tmaa-select", d).addEventListener("click", selectFromInput);
         $("#tmaa-item", d).addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
@@ -1647,6 +1966,7 @@
                   (state.access.items ? "Catalog enabled. " : "Missing torn.items. Use item IDs. ") +
                   where;
         text(ui("#tmaa-key-status"), [status, state.keyNote].filter(Boolean).join(" "));
+        wd?.refresh();
         text(ui("#tmaa-storage"), state.storageWarning);
     }
     async function handleFailure(e, path, key) {
@@ -1681,8 +2001,8 @@
         if (state.clientBlock) throw new Problem(state.clientBlock);
         notice("Checking API key permissions…");
         const { info } = await api("/key/info", {}, signal, key);
-        const market = info?.selections?.market,
-            torn = info?.selections?.torn;
+        const market = info?.selections?.market??[],
+            torn = info?.selections?.torn??[];
         if (
             !Array.isArray(market) ||
             !Array.isArray(torn) ||
@@ -1690,6 +2010,8 @@
             !label(info.access?.type)
         )
             throw new Problem("Cannot verify permissions: invalid key information. Try again later.");
+        const shown=document.body?.dataset?.currentUserId;
+        if(shown&&/^[1-9]\d*$/.test(shown)&&Number(shown)!==info.user.id)throw new Problem("Check the key owner for the current account.");
         const scope = await publicScope(info);
         inView(signal);
         return {
@@ -1733,7 +2055,7 @@
             notice("Stop the current request first.", "WARN");
             return;
         }
-        const input = ui("#tmaa-api-key"),
+        const input = wdField(ui("#tmaa-api-key")),
             key = input.value.trim() || state.key;
         if (!keyFormat(key)) {
             notice("Enter a 16-character API key using letters and digits.", "WARN");
@@ -1798,7 +2120,7 @@
         state.keyStored = false;
         state.halted = "";
         state.keyNote = "";
-        const input = ui("#tmaa-api-key");
+        const input = wdField(ui("#tmaa-api-key"));
         if (input) input.value = "";
         resetQuotes();
         clearCatalog();
@@ -2000,7 +2322,7 @@
     }
     function promptKey() {
         ui("#tmaa-settings").open = true;
-        ui("#tmaa-api-key").focus();
+        wdField(ui("#tmaa-api-key")).focus();
         notice("Enter a Public API key for this feature. The manual calculator works without one.");
     }
     function runScan(ids) {
@@ -2380,7 +2702,7 @@
         clearHighlights();
         observeMarket(null);
         MyDebug.stopInspection();
-        if (ui("#tmaa-api-key")) ui("#tmaa-api-key").value = "";
+        if (ui("#tmaa-api-key")) wdField(ui("#tmaa-api-key")).value = "";
     }
     function schedule() {
         if (!state.disposed && !state.frame) state.frame = requestAnimationFrame(reconcile);
@@ -2412,7 +2734,7 @@
             Promise.resolve(releaseKeyMonitor?.()).catch(() => {});
         } catch (_) {}
         state.observer.disconnect();
-        state.support?.destroy();
+        wdRemove();
         MyDebug.destroy();
         clearTimeout(state.catalogTimer);
         releaseLease();
@@ -2442,8 +2764,9 @@
             state.pendingRoute = false;
         }
         if (!isMarket()) {
+
             if (state.seenRoute) {
-                stopPage();
+                wdRemove();stopPage();
                 state.ui.hidden = true;
                 state.seenRoute = false;
                 state.lastId = 0;
@@ -2463,7 +2786,7 @@
         state.seenRoute = true;
         if (!state.ui) state.ui = buildUI();
         state.ui.hidden = false;
-        if (root?.parentNode) {
+        if(wd?.mounted){} else if(root?.parentNode){
             if (remount || root.parentNode !== state.ui.parentNode || state.marketRoot !== root)
                 root.parentNode.insertBefore(state.ui, root);
         } else if (remount) ($("#mainContainer") || $(".content-wrapper") || document.body).prepend(state.ui);
@@ -2473,16 +2796,15 @@
             syncBusy();
             log("dashboard-mounted");
         }
-        if (!state.support)
-            state.support = new SupportModule({
-                containerId: "tmaa-support",
-                styleId: "tmaa-support-style",
-                getParent: () => ui("#tmaa-support-host")
-            });
-        else if (remount) {
-            state.support.injectStyles();
-            state.support.injectUI();
+        if(!wd){
+            wdJoin(()=>{
+                const d=state.ui;
+                if(!isMarket()||!d?.isConnected)return null;
+                const settings=ui('#tmaa-settings'), prior=settings.open;
+                return deckPanel(d,shown=>{settings.open=shown||prior;});
+            },()=>!state.key?'missing':state.halted?'paused':!state.access?'configured':state.access.items&&state.access.market?'ready':'partial');
         }
+        wdLocal(ui('#tmaa-support-host'));
         text(ui("#tmaa-status"), state.status);
         const id = routeItem(),
             newItem = (changed || returning) && id !== state.lastId;
@@ -2541,633 +2863,6 @@
         reconcile();
         log("initialized", { native: state.nativeReady });
     }
-
-    // Embedded Donation UI Module 1.4; settings-host and style-identity fixes.
-    const DEFAULT_CONFIG = Object.freeze({
-        bmcId: "bittick1c",
-        tornUserId: "2954173",
-        containerId: "thawookie-support-module",
-        styleId: "thawookie-support-module-style",
-        getParent: null
-    });
-    let coffeeInstanceCount = 0;
-    class SupportModule {
-        constructor(config = {}) {
-            this.config = { ...DEFAULT_CONFIG, ...config };
-            this.observer = null;
-            this.observerAttached = false;
-            this.isInjecting = false;
-            this.destroyed = false;
-            this.init();
-        }
-        init() {
-            if (this.destroyed) {
-                return;
-            }
-            if (!this.getBody()) {
-                if (document.readyState === "loading") {
-                    document.addEventListener("DOMContentLoaded", () => this.init(), { once: true });
-                }
-                return;
-            }
-            this.injectStyles();
-            this.injectUI();
-            this.attachObserver();
-        }
-        getBody() {
-            return typeof this.config.getParent === "function" ? this.config.getParent() : document.body || null;
-        }
-        getContainer() {
-            return this.getBody()?.querySelector("#" + this.config.containerId);
-        }
-        isContainerConnected() {
-            const container = this.getContainer();
-            return Boolean(
-                container &&
-                    container.isConnected &&
-                    container.querySelector(".tw-torn-tip") &&
-                    (!ALLOW_COFFEE || container.querySelector(".tw-bmc"))
-            );
-        }
-        injectStyles() {
-            if (this.destroyed) {
-                return;
-            }
-            if (document.getElementById(this.config.styleId)) {
-                return;
-            }
-            const styles = `
-#${this.config.containerId} {
-position: fixed;
-bottom: 20px;
-right: 20px;
-z-index: 2147483640;
-display: flex;
-flex-direction: column;
-gap: 10px;
-font-family: Arial, sans-serif;
-box-sizing: border-box;
-touch-action: manipulation;
-}
-#${this.config.containerId} .tw-support-btn {
-box-sizing: border-box;
-display: flex;
-align-items: center;
-justify-content: center;
-min-height: 40px;
-padding: 10px 15px;
-border-radius: 8px;
-font-size: 13px;
-font-weight: bold;
-line-height: 1.2;
-text-align: center;
-text-decoration: none !important;
-cursor: pointer;
-user-select: none;
--webkit-tap-highlight-color: transparent;
-touch-action: manipulation;
-}
-#${this.config.containerId} .tw-support-btn:focus-visible {
-outline: 2px solid #ffffff;
-outline-offset: 2px;
-}
-#${this.config.containerId} .tw-bmc {
-position: relative;
-overflow: hidden;
-isolation: isolate;
-display: flex;
-align-items: center;
-justify-content: center;
-gap: 6px;
-width: 100%;
-min-width: 170px;
-min-height: 40px;
-padding: 6px 12px;
-background: #FFDD00;
-color: #000000 !important;
-border: 1px solid #FFDD00;
-border-radius: 6px;
-font-size: 11px;
-font-weight: 600;
-line-height: 1.2;
-text-decoration: none !important;
-box-sizing: border-box;
-transition:
-opacity 0.15s ease,
-transform 0.15s ease;
-}
-#${this.config.containerId} .tw-bmc > * {
-position: relative;
-z-index: 1;
-}
-#${this.config.containerId} .tw-bmc:hover {
-opacity: 0.9;
-}
-#${this.config.containerId} .tw-bmc:active {
-transform: scale(0.97);
-}
-@keyframes tmaa-coffee-cup-hop {
-0% {
-transform:
-translateY(0)
-scale(1, 1);
-}
-18% {
-transform:
-translateY(0.5px)
-scale(1.08, 0.9);
-}
-32% {
-transform:
-translateY(-2px)
-scale(0.94, 1.08);
-}
-50% {
-transform:
-translateY(-3px)
-scale(1, 1);
-}
-68% {
-transform:
-translateY(0)
-scale(1.1, 0.88);
-}
-84% {
-transform:
-translateY(0)
-scale(0.97, 1.03);
-}
-100% {
-transform:
-translateY(0)
-scale(1, 1);
-}
-}
-#${this.config.containerId} .tw-coffee-cup {
-position: relative;
-display: inline-flex;
-flex-shrink: 0;
-transform-origin: 50% 100%;
-animation:
-tmaa-coffee-cup-hop
-2.4s
-cubic-bezier(0.4, 0, 0.5, 1)
-infinite;
-}
-#${this.config.containerId} .tw-coffee-cup > svg {
-position: relative;
-z-index: 1;
-display: block;
-}
-#${this.config.containerId} .tw-coffee-cup::before,
-#${this.config.containerId} .tw-coffee-cup::after {
-content: "";
-position: absolute;
-bottom: 74%;
-width: 2px;
-height: 4px;
-border-radius: 999px;
-background:
-linear-gradient(
-to top,
-rgba(90, 58, 36, 0.5),
-rgba(90, 58, 36, 0) );
-opacity: 0;
-pointer-events: none;
-will-change:
-transform,
-opacity;
-}
-#${this.config.containerId} .tw-coffee-cup::before {
-left: 27%;
-animation:
-tmaa-coffee-steam
-2.8s
-ease-out
-infinite;
-}
-#${this.config.containerId} .tw-coffee-cup::after {
-left: 45%;
-animation:
-tmaa-coffee-steam
-2.8s
-ease-out
-infinite;
-animation-delay: -1.4s;
-}
-@keyframes tmaa-coffee-steam {
-0% {
-opacity: 0;
-transform:
-translateY(2px)
-scale(0.6, 0.5)
-skewX(0deg);
-}
-30% {
-opacity: 0.7;
-transform:
-translateY(0)
-scale(1, 0.9)
-skewX(4deg);
-}
-65% {
-opacity: 0.4;
-transform:
-translateY(-3px)
-scale(0.85, 1.2)
-skewX(-5deg);
-}
-100% {
-opacity: 0;
-transform:
-translateY(-5px)
-scale(0.5, 1.5)
-skewX(6deg);
-}
-}
-#${this.config.containerId} .tw-coffee-fill {
-transform: scaleY(0.15);
-transform-origin: 50% 100%;
-animation:
-tmaa-coffee-refill
-7s
-cubic-bezier(0.45, 0, 0.55, 1)
-infinite;
-}
-@keyframes tmaa-coffee-refill {
-0% {
-transform: scaleY(0.15);
-}
-30% {
-transform: scaleY(0.95);
-}
-55% {
-transform: scaleY(0.75);
-}
-80% {
-transform: scaleY(0.3);
-}
-100% {
-transform: scaleY(0.15);
-}
-}
-#${this.config.containerId} .tw-bmc:is(:hover, :focus-visible, :active) .tw-coffee-fill {
-animation:
-tmaa-coffee-fill-to-full
-0.45s
-cubic-bezier(0.4, 0, 0.2, 1)
-forwards;
-}
-@keyframes tmaa-coffee-fill-to-full {
-to {
-transform: scaleY(1);
-}
-}
-#${this.config.containerId} .tw-bmc::after {
-content: "";
-position: absolute;
-top: 0;
-bottom: 0;
-left: -60%;
-width: 45%;
-pointer-events: none;
-background:
-linear-gradient(
-100deg,
-transparent 0%,
-rgba(255, 255, 255, 0.15) 35%,
-rgba(255, 255, 255, 0.75) 50%,
-rgba(255, 255, 255, 0.15) 65%,
-transparent 100% );
-transform: skewX(-18deg);
-will-change: transform;
-animation:
-tmaa-coffee-glare
-5s
-cubic-bezier(0.5, 0, 0.5, 1)
-infinite;
-}
-@keyframes tmaa-coffee-glare {
-0% {
-transform:
-translateX(0)
-skewX(-18deg);
-}
-22%,
-100% {
-transform:
-translateX(400%)
-skewX(-18deg);
-}
-}
-#${this.config.containerId} .tw-coffee-label {
-display: grid;
-align-items: center;
-justify-items: center;
-min-width: 0;
-}
-#${this.config.containerId} .tw-coffee-label > span {
-grid-area: 1 / 1;
-white-space: nowrap;
-transform-origin: 50% 50%;
-will-change:
-opacity,
-transform,
-filter;
-animation:
-tmaa-coffee-label-drip
-7s
-cubic-bezier(0.65, 0, 0.35, 1)
-infinite;
-}
-#${this.config.containerId} .tw-coffee-label
-> span:nth-child(2) {
-animation-delay: -3.5s;
-}
-@keyframes tmaa-coffee-label-drip {
-0%,
-34% {
-opacity: 1;
-transform:
-translateY(0)
-scale(1, 1);
-filter: blur(0);
-}
-38% {
-opacity: 0.5;
-transform:
-translateY(2px)
-scale(0.94, 1.08);
-filter: blur(1.2px);
-}
-42% {
-opacity: 0;
-transform:
-translateY(9px)
-scale(1.06, 0.5);
-filter: blur(4px);
-}
-42.01%,
-92% {
-opacity: 0;
-transform:
-translateY(-9px)
-scale(1.06, 0.5);
-filter: blur(4px);
-}
-96% {
-opacity: 1;
-transform:
-translateY(1px)
-scale(1.05, 0.9);
-filter: blur(0);
-}
-98% {
-opacity: 1;
-transform:
-translateY(0)
-scale(0.99, 1.03);
-filter: blur(0);
-}
-100% {
-opacity: 1;
-transform:
-translateY(0)
-scale(1, 1);
-filter: blur(0);
-}
-}
-#${this.config.containerId} .tw-torn-tip {
-background-color: #8ab63d;
-color: #ffffff !important;
-border: 1px solid #6a8c2f;
-box-shadow:
-0 4px 6px rgba(0, 0, 0, 0.3);
-transition:
-transform 0.2s ease,
-background-color 0.2s ease;
-}
-#${this.config.containerId} .tw-torn-tip:active {
-transform: scale(0.95);
-}
-@media (prefers-reduced-motion: reduce) {
-#${this.config.containerId} .tw-coffee-cup {
-animation: none;
-}
-#${this.config.containerId} .tw-coffee-cup::before,
-#${this.config.containerId} .tw-coffee-cup::after {
-animation: none;
-opacity: 0;
-}
-#${this.config.containerId} .tw-coffee-fill {
-animation: none;
-transform: scaleY(0.8);
-}
-#${this.config.containerId} .tw-coffee-label > span {
-animation: none;
-opacity: 0;
-filter: none;
-transform: none;
-}
-#${this.config.containerId} .tw-coffee-label
-> span:nth-child(2) {
-opacity: 1;
-}
-#${this.config.containerId} .tw-bmc::after {
-animation: none;
-opacity: 0;
-}
-}
-@media (max-width: 480px) {
-#${this.config.containerId} {
-right: 10px;
-bottom: 10px;
-left: 10px;
-width: auto;
-}
-#${this.config.containerId} .tw-support-btn {
-width: 100%;
-}
-#${this.config.containerId} .tw-bmc {
-min-width: 0;
-}
-}
-`;
-            this.injectStyleElement(styles);
-        }
-        injectStyleElement(styles) {
-            if (document.getElementById(this.config.styleId)) {
-                return;
-            }
-            const styleNode = document.createElement("style");
-            styleNode.id = this.config.styleId;
-            styleNode.type = "text/css";
-            styleNode.textContent = styles;
-            if (document.head) {
-                document.head.appendChild(styleNode);
-                return;
-            }
-            const body = this.getBody();
-            if (body) {
-                body.appendChild(styleNode);
-            }
-        }
-        buildCoffeeButton() {
-            coffeeInstanceCount += 1;
-            const clipId = `tmaa-coffee-clip-${Date.now().toString(36)}-${coffeeInstanceCount}-${Math.random().toString(36).slice(2)}`;
-            const bmcLink = document.createElement("a");
-            bmcLink.className = "tw-support-btn tw-bmc";
-            bmcLink.href = `https://www.buymeacoffee.com/${encodeURIComponent(this.config.bmcId)}`;
-            bmcLink.target = "_blank";
-            bmcLink.rel = "noopener noreferrer";
-            bmcLink.title = "Support ThaWookie";
-            bmcLink.setAttribute("aria-label", "Buy me a coffee - support ThaWookie");
-            const cup = document.createElement("span");
-            cup.className = "tw-coffee-cup";
-            cup.setAttribute("aria-hidden", "true");
-            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            svg.setAttribute("width", "16");
-            svg.setAttribute("height", "16");
-            svg.setAttribute("viewBox", "0 0 24 24");
-            svg.setAttribute("fill", "none");
-            svg.setAttribute("stroke", "currentColor");
-            svg.setAttribute("stroke-width", "1.5");
-            svg.setAttribute("aria-hidden", "true");
-            const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-            const clipPath = document.createElementNS("http://www.w3.org/2000/svg", "clipPath");
-            clipPath.setAttribute("id", clipId);
-            const clipShape = document.createElementNS("http://www.w3.org/2000/svg", "path");
-            clipShape.setAttribute("d", "M5 8h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V8z");
-            clipPath.appendChild(clipShape);
-            defs.appendChild(clipPath);
-            svg.appendChild(defs);
-            const coffeeFill = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-            coffeeFill.setAttribute("class", "tw-coffee-fill");
-            coffeeFill.setAttribute("x", "5");
-            coffeeFill.setAttribute("y", "8");
-            coffeeFill.setAttribute("width", "11");
-            coffeeFill.setAttribute("height", "9");
-            coffeeFill.setAttribute("fill", "#6f4e37");
-            coffeeFill.setAttribute("stroke", "none");
-            coffeeFill.setAttribute("clip-path", `url(#${clipId})`);
-            svg.appendChild(coffeeFill);
-            const cupBody = document.createElementNS("http://www.w3.org/2000/svg", "path");
-            cupBody.setAttribute("stroke-linecap", "round");
-            cupBody.setAttribute("stroke-linejoin", "round");
-            cupBody.setAttribute("d", "M5 8h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V8z");
-            svg.appendChild(cupBody);
-            const cupHandle = document.createElementNS("http://www.w3.org/2000/svg", "path");
-            cupHandle.setAttribute("stroke-linecap", "round");
-            cupHandle.setAttribute("stroke-linejoin", "round");
-            cupHandle.setAttribute("d", "M16 9h2.5a2.5 2.5 0 0 1 0 5H16");
-            svg.appendChild(cupHandle);
-            cup.appendChild(svg);
-            bmcLink.appendChild(cup);
-            const label = document.createElement("span");
-            label.className = "tw-coffee-label";
-            label.setAttribute("aria-hidden", "true");
-            const supportLabel = document.createElement("span");
-            supportLabel.textContent = "Support the project?";
-            const coffeeLabel = document.createElement("span");
-            coffeeLabel.textContent = "Buy me a coffee";
-            label.appendChild(supportLabel);
-            label.appendChild(coffeeLabel);
-            bmcLink.appendChild(label);
-            return bmcLink;
-        }
-        injectUI() {
-            if (this.destroyed || this.isInjecting) {
-                return;
-            }
-            const body = this.getBody();
-            if (!body) {
-                return;
-            }
-            if (this.isContainerConnected()) {
-                return;
-            }
-            this.isInjecting = true;
-            try {
-                const existingContainer = this.getContainer();
-                if (existingContainer) {
-                    existingContainer.remove();
-                }
-                const container = document.createElement("div");
-                container.id = this.config.containerId;
-                container.setAttribute("role", "complementary");
-                container.setAttribute("aria-label", "Support ThaWookie");
-                const bmcLink = ALLOW_COFFEE ? this.buildCoffeeButton() : null;
-                const tipLink = document.createElement("a");
-                tipLink.href = "https://www.torn.com/item.php";
-                tipLink.target = "_blank";
-                tipLink.rel = "noopener noreferrer";
-                tipLink.className = "tw-support-btn tw-torn-tip";
-                tipLink.title =
-                    `Opens Items - search "Xanax", ` + `tap Send, enter ThaWookie ` + `[${this.config.tornUserId}]`;
-                tipLink.setAttribute(
-                    "aria-label",
-                    `Send a Xanax tip to ThaWookie ` + `[${this.config.tornUserId}]`
-                );
-                tipLink.textContent = "💊 Send a Xanax Tip";
-                if (bmcLink) container.appendChild(bmcLink);
-                container.appendChild(tipLink);
-                body.appendChild(container);
-            } finally {
-                this.isInjecting = false;
-            }
-        }
-        attachObserver() {
-            if (this.destroyed || this.observerAttached || typeof MutationObserver === "undefined") {
-                return;
-            }
-            const body = this.getBody();
-            if (!body) {
-                return;
-            }
-            this.observer = new MutationObserver((mutationList) => {
-                if (this.destroyed || this.isInjecting) {
-                    return;
-                }
-                let relevantMutation = false;
-                for (const mutation of mutationList) {
-                    if (mutation.type !== "childList") {
-                        continue;
-                    }
-                    if (mutation.removedNodes.length > 0) {
-                        relevantMutation = true;
-                        break;
-                    }
-                }
-                if (!relevantMutation) {
-                    return;
-                }
-                if (!this.isContainerConnected()) {
-                    this.injectStyles();
-                    this.injectUI();
-                }
-            });
-            this.observer.observe(body, {
-                childList: true,
-                subtree: true
-            });
-            this.observerAttached = true;
-        }
-        destroy() {
-            this.destroyed = true;
-            if (this.observer) {
-                try {
-                    this.observer.disconnect();
-                } catch (_) {}
-            }
-            this.observer = null;
-            this.observerAttached = false;
-            const container = this.getContainer();
-            if (container) {
-                container.remove();
-            }
-        }
-    }
-    // DEBUGGER-BEGIN
 /**
  * File: userscript-debugger-module.js
  * Version: 1.0.5
@@ -4031,7 +3726,7 @@ function initializeModularDebugger(scriptNamespace) {
         getInspectionReport, copyInspection, destroy
     });
 }
-    // DEBUGGER-END
+
     function startupFailure(e) {
         log("startup-failed", {}, "ERROR");
         if (isMarket() && document.body) {
@@ -4082,5 +3777,5 @@ function initializeModularDebugger(scriptNamespace) {
         ? GM_info
         : typeof GM !== "undefined" && GM.info?.script
           ? GM.info
-          : { script: { name: "Torn Market Arbitrage Assistant (TMAA)", version: "1.0.2" } }
+          : { script: { name: "Torn Market Arbitrage Assistant (TMAA)", version: "1.0.3" } }
 );
